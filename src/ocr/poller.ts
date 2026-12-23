@@ -13,6 +13,8 @@ export class OcrPoller {
     private timer: ReturnType<typeof setInterval> | null = null;
     private seeded = false;
     private polling = false;
+    private failures = new Map<string, number>();
+    private static readonly MAX_ATTEMPTS = 5;
 
     constructor(
         config: Config,
@@ -96,12 +98,27 @@ export class OcrPoller {
             for (const doc of pending) {
                 try {
                     await this.processor.processDocument(doc.id);
+                    this.failures.delete(doc.id);
                     await this.state.add(doc.id);
                 } catch (err) {
+                    const attempts = (this.failures.get(doc.id) ?? 0) + 1;
+                    this.failures.set(doc.id, attempts);
+                    const givingUp = attempts >= OcrPoller.MAX_ATTEMPTS;
                     this.log.error(
-                        { err, documentId: doc.id, name: doc.name },
-                        'Failed to process document',
+                        {
+                            err,
+                            documentId: doc.id,
+                            name: doc.name,
+                            attempts,
+                        },
+                        givingUp
+                            ? 'Failed to process document, giving up (use POST /reprocess to retry)'
+                            : 'Failed to process document, will retry on next poll',
                     );
+                    if (givingUp) {
+                        this.failures.delete(doc.id);
+                        await this.state.add(doc.id);
+                    }
                 }
             }
         } catch (err) {

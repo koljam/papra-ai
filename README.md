@@ -48,6 +48,8 @@ papra-ai:
         OCR_API_URL: https://openrouter.ai/api/v1
         OCR_API_KEY: sk-or-v1-your_key_here
         OCR_MODEL: mistralai/mistral-large-2512
+        OCR_PROVIDER_ONLY: mistral
+        OCR_ZDR: "true"
     ports:
         - 7777:7777 # reprocess API
     volumes:
@@ -76,6 +78,9 @@ papra-ai:
 | `OCR_NAME_FORMAT`           | no       | `{sender} — {type} {detail}` | Name format template with placeholders                 |
 | `OCR_EXTRACT_DATE`          | no       | `true`                       | Extract document date from first page                  |
 | `OCR_EXTRACT_TAGS`          | no       | `true`                       | Match and apply existing Papra tags to documents       |
+| `OCR_PROVIDER_ONLY`         | no       | –                            | OpenRouter: comma-separated provider slugs to allow exclusively (e.g. `mistral`), disables fallbacks |
+| `OCR_ZDR`                   | no       | `false`                      | OpenRouter: route only to Zero Data Retention endpoints (`provider.zdr`) |
+| `OCR_MAX_RETRIES`           | no       | `4`                          | Retries with backoff on 429/5xx/network errors per request |
 | `API_PORT`                  | no       | `7777`                       | Port for the reprocess API server                      |
 | `DATA_DIR`                  | no       | `./data`                     | Directory for persisting processed document state      |
 | `LOG_LEVEL`                 | no       | `info`                       | Log level (`debug`, `info`, `warn`, `error`)           |

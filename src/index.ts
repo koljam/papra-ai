@@ -14,6 +14,8 @@ log.info(
     {
         model: config.ocr.model,
         concurrency: config.ocr.concurrency,
+        providerOnly: config.ocr.providerOnly,
+        zdr: config.ocr.zdr,
         pollInterval: config.ocr.pollIntervalSeconds,
     },
     'Starting papra-ai',

@@ -162,12 +162,14 @@ export class OcrProcessor {
                         image,
                         this.config.ocr,
                         log,
-                    ).catch((err) => {
+                    ).catch((err: unknown) => {
                         log.error(
                             { page: pageNum, err },
                             'Failed to extract text from page',
                         );
-                        return '';
+                        // Fail the whole document so it is retried later
+                        // instead of being marked as processed without text.
+                        throw err;
                     });
                 }),
             );

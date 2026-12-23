@@ -91,6 +91,93 @@ interface ChatMessage {
         | Array<{ type: string; text?: string; image_url?: { url: string } }>;
 }
 
+interface ChatCompletionResponse {
+    choices: Array<{ message: { content: string } }>;
+    provider?: string;
+    model?: string;
+}
+
+const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+
+function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function buildProviderRouting(
+    config: Config['ocr'],
+): Record<string, unknown> | undefined {
+    const provider: Record<string, unknown> = {};
+    if (config.providerOnly.length > 0) {
+        provider.only = config.providerOnly;
+        provider.allow_fallbacks = false;
+    }
+    if (config.zdr) {
+        provider.zdr = true;
+        provider.data_collection = 'deny';
+    }
+    return Object.keys(provider).length > 0 ? provider : undefined;
+}
+
+async function chatCompletion(
+    body: Record<string, unknown>,
+    config: Config['ocr'],
+    log: Logger,
+): Promise<ChatCompletionResponse> {
+    const url = `${config.apiUrl}/chat/completions`;
+    const provider = buildProviderRouting(config);
+    const payload = JSON.stringify({
+        model: config.model,
+        ...body,
+        ...(provider ? { provider } : {}),
+    });
+
+    for (let attempt = 0; ; attempt++) {
+        let res: Response;
+        try {
+            res = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${config.apiKey}`,
+                    'Content-Type': 'application/json',
+                },
+                body: payload,
+                signal: AbortSignal.timeout(180_000),
+            });
+        } catch (err) {
+            if (attempt >= config.maxRetries) throw err;
+            const delay = 2 ** attempt * 2000;
+            log.warn({ err, attempt, delay }, 'LLM request failed, retrying');
+            await sleep(delay);
+            continue;
+        }
+
+        if (res.ok) {
+            const data = (await res.json()) as ChatCompletionResponse;
+            log.debug(
+                { provider: data.provider, model: data.model },
+                'LLM response received',
+            );
+            return data;
+        }
+
+        const text = await res.text();
+        if (!RETRYABLE_STATUS.has(res.status) || attempt >= config.maxRetries) {
+            throw new Error(`LLM API error ${res.status}: ${text}`);
+        }
+
+        const retryAfter = Number(res.headers.get('retry-after'));
+        const delay =
+            Number.isFinite(retryAfter) && retryAfter > 0
+                ? retryAfter * 1000
+                : 2 ** attempt * 5000;
+        log.warn(
+            { status: res.status, attempt, delay },
+            'LLM API returned retryable error, retrying',
+        );
+        await sleep(delay);
+    }
+}
+
 export async function extractTextFromImage(
     image: Buffer,
     config: Config['ocr'],
@@ -116,30 +203,11 @@ export async function extractTextFromImage(
         },
     ];
 
-    const url = `${config.apiUrl}/chat/completions`;
-
-    const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${config.apiKey}`,
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-            model: config.model,
-            messages,
-            max_tokens: 4096,
-            temperature: 0,
-        }),
-    });
-
-    if (!res.ok) {
-        const body = await res.text();
-        throw new Error(`LLM API error ${res.status}: ${body}`);
-    }
-
-    const data = (await res.json()) as {
-        choices: Array<{ message: { content: string } }>;
-    };
+    const data = await chatCompletion(
+        { messages, max_tokens: 4096, temperature: 0 },
+        config,
+        log,
+    );
 
     const text = data.choices[0]?.message?.content ?? '';
 
@@ -173,30 +241,15 @@ export async function extractDocumentMetadata(
         },
     ];
 
-    const url = `${config.apiUrl}/chat/completions`;
-
-    const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${config.apiKey}`,
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-            model: config.model,
+    const data = await chatCompletion(
+        {
             messages,
             response_format: buildMetadataSchema(nameFormat),
             temperature: 0,
-        }),
-    });
-
-    if (!res.ok) {
-        const body = await res.text();
-        throw new Error(`LLM API error ${res.status}: ${body}`);
-    }
-
-    const data = (await res.json()) as {
-        choices: Array<{ message: { content: string } }>;
-    };
+        },
+        config,
+        log,
+    );
 
     const content = data.choices[0]?.message?.content ?? '{}';
     const metadata = JSON.parse(content) as DocumentMetadata;
